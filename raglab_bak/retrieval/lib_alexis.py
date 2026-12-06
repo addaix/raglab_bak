@@ -4,7 +4,7 @@ There are also functions to read and write documents in different formats."""
 from config2py import config_getter, get_app_config_folder, process_path
 from dotenv import load_dotenv
 from dol import wrap_kvs, Pipe
-from functools import partial
+from functools import lru_cache, partial
 from heapq import nlargest
 from importlib.resources import files
 from io import BytesIO
@@ -37,13 +37,36 @@ from tabled import extension_based_wrap  # keep! Imported elsewhere.
 
 DocKey = str
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-embeddings_model = OpenAIEmbeddings(api_key=OPENAI_API_KEY)
-chat = ChatOpenAI(
-    temperature=0,
-    model_name="gpt-4",
-    openai_api_key=os.getenv("OPENAI_API_KEY"),  # type: ignore
-).predict
+
+@lru_cache(maxsize=None)
+def get_embeddings_model() -> OpenAIEmbeddings:
+    """The OpenAI embeddings client, built on first use (so importing needs no ``OPENAI_API_KEY``)."""
+    return OpenAIEmbeddings(api_key=os.getenv("OPENAI_API_KEY"))
+
+
+@lru_cache(maxsize=None)
+def get_chat() -> Callable[[str], str]:
+    """A function from a prompt to the model's answer text, built on first use (gpt-4, temperature 0).
+
+    ``ChatOpenAI(...).predict`` went away with langchain-core 1.0; ``invoke(...).content``
+    works before and after.
+    """
+    model = ChatOpenAI(
+        temperature=0,
+        model_name="gpt-4",
+        openai_api_key=os.getenv("OPENAI_API_KEY"),  # type: ignore
+    )
+    return lambda prompt: model.invoke(prompt).content
+
+
+def __getattr__(name: str):
+    """Keep ``lib_alexis.embeddings_model`` and ``lib_alexis.chat``, now created when first asked for."""
+    if name == "embeddings_model":
+        return get_embeddings_model()
+    if name == "chat":
+        return get_chat()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 docs = {
     "doc1": "John and Mary went to the park",
@@ -137,7 +160,7 @@ def generate_split_keys(
 
 def query_embedding(query: str) -> np.ndarray:
     """Embed the query using the embeddings model."""
-    return np.array(embeddings_model.embed_query(query))
+    return np.array(get_embeddings_model().embed_query(query))
 
 
 _generate_split_keys = partial(generate_split_keys, chunk_overlap=100)
@@ -157,10 +180,10 @@ def segment_keys(
 def doc_embeddings(
     documents: Mapping[DocKey, str],
     segment_keys: list[tuple[str, int, int]],
-    embedding_function: Callable[
-        [list[str]], list[np.ndarray]
-    ] = embeddings_model.embed_documents,
+    embedding_function: Callable[[list[str]], list[np.ndarray]] | None = None,
 ) -> Mapping[tuple[str, int, int], np.ndarray]:
+    """Embed each segment (default: the OpenAI embeddings model, created now, not at import)."""
+    embedding_function = embedding_function or get_embeddings_model().embed_documents
     return dict(
         zip(
             segment_keys,
@@ -209,9 +232,10 @@ def query_answer(
     documents: Mapping[DocKey, str],
     top_k_segments: list[tuple[str, int, int]],
     prompt_template: str = "Answer question {query} using the following documents: {documents}",
-    chat_model=chat,
+    chat_model=None,
 ) -> str:
-    """Return the answer to the query using the top k segments from the documents."""
+    """Return the answer to the query using the top k segments from the documents (``chat_model`` default: :func:`get_chat`)."""
+    chat_model = chat_model or get_chat()
     aggregated_text = ""
     for segment_key in top_k_segments:
         aggregated_text += documents[segment_key[0]][segment_key[1] : segment_key[2]]

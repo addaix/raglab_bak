@@ -29,6 +29,25 @@ Homepage = "https://github.com/addaix/raglab_bak"
 Repository = "https://github.com/addaix/raglab_bak"
 
 [project.optional-dependencies]
+# Everything `raglab_bak.retrieval.lib_alexis` imports (one extra: its imports are heavy).
+lib_alexis = [
+    "docx2python",
+    "jsonschema",
+    "langchain-openai",
+    "langdetect",
+    "meshed",
+    "msword",
+    "numpy",
+    "oa",
+    "pdfdol",
+    "pdfplumber",
+    "PyPDF2",
+    "python-docx",
+    "python-dotenv",
+    "scikit-learn",
+    "tabled",
+    "tiktoken",
+]
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
